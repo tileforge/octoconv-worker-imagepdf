@@ -8,6 +8,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from pypdf import PdfReader
 from io import BytesIO
@@ -22,6 +23,7 @@ from octoconv_worker_imagepdf.messages import (
     hello_request,
     manifest_sha256,
     progress_request,
+    protocol_only,
     pull_request,
     stopped_request,
     validator,
@@ -52,6 +54,7 @@ class SchemaTest(unittest.TestCase):
         bodies = [
             hello_request("00000000-0000-4000-8000-000000000001", "ab" * 32, 1),
             pull_request("00000000-0000-4000-8000-000000000002", 1, 20),
+            protocol_only(),
             progress_request(0),
             progress_request(99),
             complete_request(pdf),
@@ -59,8 +62,31 @@ class SchemaTest(unittest.TestCase):
             stopped_request("terminate"),
         ]
         for body in bodies:
+            self.assertEqual(body["protocol_version"], 2)
             check.validate(body)
+            self.assertFalse(check.is_valid(dict(body, protocol_version=1)))
         self.assertEqual(len(manifest_sha256()), 64)
+
+    def test_rejects_v1_replies(self):
+        with self.assertRaises(client_mod.ProtocolError):
+            client_mod.decode_reply(200, b'{"protocol_version":1}')
+
+    def test_rejects_unsupported_assignment_before_fetch(self):
+        for name, value in (
+            ("parameters", {"dpi": 150}),
+            ("parameters", []),
+            ("parameters", None),
+            ("capability_version", 2),
+            ("capability_version", True),
+        ):
+            assignment = _assignment("https://files.example/in", "https://files.example/out")
+            assignment[name] = value
+            with self.subTest(field=name, value=value), patch.object(client_mod, "request") as send:
+                send.return_value = (200, b'{"protocol_version":2}')
+                finish_assignment("https://core.example", None, "token", assignment, Run(), 30)
+                send.assert_called_once()
+                self.assertTrue(send.call_args.args[1].endswith("/fail"))
+                validator().validate(json.loads(send.call_args.kwargs["body"]))
 
 
 class OriginTest(unittest.TestCase):
@@ -114,7 +140,7 @@ class SessionTest(unittest.TestCase):
         idle = {"cancel_attempt_ids": [], "drain": False, "terminate": False}
         session_id = "00000000-0000-4000-8000-000000000010"
         hello = {
-            "protocol_version": 1,
+            "protocol_version": 2,
             "session_id": session_id,
             "session_token": "ab" * 32,
             "control": idle,
@@ -141,7 +167,7 @@ class SessionTest(unittest.TestCase):
                     control = dict(idle)
                     if pulls["n"] >= 2:
                         control["drain"] = True
-                    body = {"protocol_version": 1, "assignments": [], "control": control}
+                    body = {"protocol_version": 2, "assignments": [], "control": control}
                     check.validate(body)
                 else:
                     body = hello
@@ -189,6 +215,9 @@ class SessionTest(unittest.TestCase):
                 f"/worker/v1/sessions/{session_id}",
             ],
         )
+        for _, _, raw, _ in seen:
+            self.assertEqual(json.loads(raw)["protocol_version"], 2)
+            check.validate(json.loads(raw))
         self.assertIsNone(seen[0][3])
         self.assertEqual(seen[1][3], "Bearer " + "ab" * 32)
         self.assertEqual(seen[2][0], "POST")
@@ -332,15 +361,15 @@ class LeaseTest(unittest.TestCase):
                 if self.path == "/worker/v1/sessions":
                     body = hello
                 elif self.path.endswith("/pull"):
-                    body = {"protocol_version": 1, "assignments": [], "control": dict(idle)}
+                    body = {"protocol_version": 2, "assignments": [], "control": dict(idle)}
                 elif self.path.endswith("/heartbeat"):
                     beats["n"] += 1
                     control = dict(idle)
                     if beats["n"] == 1:
                         control["terminate"] = True
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_DELETE(self):
@@ -413,7 +442,7 @@ class LeaseTest(unittest.TestCase):
                     if pulls["n"] == 1:
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -427,11 +456,11 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/lease"):
                     release.wait(4)
                     body = {
-                        "protocol_version": 1,
+                        "protocol_version": 2,
                         "lease_expires_at": deadline,
                         "attempt_deadline": deadline,
                         "control": dict(idle),
@@ -447,12 +476,12 @@ class LeaseTest(unittest.TestCase):
                     if payload.get("percent") == 99:
                         _write(self, {"code": "attempt_not_active"}, status=409)
                         return
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 elif self.path.endswith("/stopped"):
                     release.set()
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -545,7 +574,7 @@ class LeaseTest(unittest.TestCase):
                         seen_terminate.wait(4)
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -559,15 +588,15 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/heartbeat"):
                     beats["n"] += 1
                     control = dict(idle)
                     if beats["n"] == 1:
                         control["terminate"] = True
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -662,7 +691,7 @@ class LeaseTest(unittest.TestCase):
                         control = dict(idle)
                         control["cancel_attempt_ids"] = [attempt_id]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -676,9 +705,9 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -757,7 +786,7 @@ class LeaseTest(unittest.TestCase):
                     if pulls["n"] == 1:
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -771,25 +800,25 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/heartbeat"):
                     beats["n"] += 1
                     control = dict(idle)
                     if beats["n"] == 1:
                         control["terminate"] = True
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 elif self.path.endswith("/stopped"):
                     started.set()
                     release.wait(3)
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 elif self.path.endswith("/progress"):
                     payload = json.loads(raw.decode() or "{}")
                     if payload.get("percent") == 99:
                         _write(self, {"code": "attempt_not_active"}, status=409)
                         return
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -891,15 +920,15 @@ class LeaseTest(unittest.TestCase):
                     body = hello
                 elif self.path.endswith("/pull"):
                     pulls["n"] += 1
-                    body = {"protocol_version": 1, "assignments": [], "control": dict(idle)}
+                    body = {"protocol_version": 2, "assignments": [], "control": dict(idle)}
                 elif self.path.endswith("/heartbeat"):
                     beats["n"] += 1
                     control = dict(idle)
                     if beats["n"] == 1:
                         control["drain"] = True
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_DELETE(self):
@@ -986,7 +1015,7 @@ class LeaseTest(unittest.TestCase):
                         seen_cancel.wait(4)
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -1000,15 +1029,15 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/heartbeat"):
                     beats["n"] += 1
                     control = dict(idle)
                     if beats["n"] == 1:
                         control["cancel_attempt_ids"] = [attempt_id]
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -1099,7 +1128,7 @@ class LeaseTest(unittest.TestCase):
                     if pulls["n"] == 1:
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -1113,16 +1142,16 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/lease"):
                     release.set()
                     body = {
-                        "protocol_version": 1,
+                        "protocol_version": 2,
                         "lease_expires_at": deadline,
                         "control": dict(idle),
                     }
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -1200,7 +1229,7 @@ class LeaseTest(unittest.TestCase):
                     if pulls["n"] == 1:
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -1214,7 +1243,7 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/lease"):
                     leases["n"] += 1
                     if leases["n"] == 1:
@@ -1228,12 +1257,12 @@ class LeaseTest(unittest.TestCase):
                         return
                     release.set()
                     body = {
-                        "protocol_version": 1,
+                        "protocol_version": 2,
                         "lease_expires_at": deadline,
                         "control": dict(idle),
                     }
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -1317,7 +1346,7 @@ class LeaseTest(unittest.TestCase):
                     if pulls["n"] == 1:
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -1331,7 +1360,7 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/progress"):
                     seen_cancel.wait(4)
                     _write(self, {"code": "attempt_not_active"}, status=409)
@@ -1341,9 +1370,9 @@ class LeaseTest(unittest.TestCase):
                     control = dict(idle)
                     if beats["n"] == 1:
                         control["cancel_attempt_ids"] = [attempt_id]
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -1440,7 +1469,7 @@ class LeaseTest(unittest.TestCase):
                     if pulls["n"] == 1:
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -1454,14 +1483,14 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/lease"):
                     if started.is_set():
                         during["n"] += 1
                         if during["n"] >= 2:
                             enough.set()
                     body = {
-                        "protocol_version": 1,
+                        "protocol_version": 2,
                         "lease_expires_at": _stamp(datetime.now(timezone.utc) + timedelta(seconds=30)),
                         "control": dict(idle),
                     }
@@ -1470,9 +1499,9 @@ class LeaseTest(unittest.TestCase):
                     if not enough.wait(4):
                         _write(self, {"code": "attempt_not_active"}, status=409)
                         return
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -1552,7 +1581,7 @@ class LeaseTest(unittest.TestCase):
                     if pulls["n"] == 1:
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -1566,18 +1595,18 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/progress") and json.loads(raw).get("percent") == 99:
                     seen_cancel.wait(4)
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 elif self.path.endswith("/heartbeat"):
                     beats["n"] += 1
                     control = dict(idle)
                     if beats["n"] == 1:
                         control["cancel_attempt_ids"] = [attempt_id]
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -1680,7 +1709,7 @@ class LeaseTest(unittest.TestCase):
                     if pulls["n"] == 1:
                         port = server.server_address[1]
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{port}/png",
@@ -1694,7 +1723,7 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/fail"):
                     seen_cancel.wait(4)
                     _write(self, {"code": "attempt_not_active"}, status=409)
@@ -1704,9 +1733,9 @@ class LeaseTest(unittest.TestCase):
                     control = dict(idle)
                     if beats["n"] == 1:
                         control["cancel_attempt_ids"] = [attempt_id]
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -1799,7 +1828,7 @@ class LeaseTest(unittest.TestCase):
                     pulls["n"] += 1
                     if pulls["n"] == 1:
                         body = {
-                            "protocol_version": 1,
+                            "protocol_version": 2,
                             "assignments": [
                                 _assignment(
                                     f"https://127.0.0.1:{server.server_address[1]}/png",
@@ -1813,7 +1842,7 @@ class LeaseTest(unittest.TestCase):
                     else:
                         control = dict(idle)
                         control["drain"] = True
-                        body = {"protocol_version": 1, "assignments": [], "control": control}
+                        body = {"protocol_version": 2, "assignments": [], "control": control}
                 elif self.path.endswith("/heartbeat"):
                     beats["n"] += 1
                     control = dict(idle)
@@ -1821,29 +1850,29 @@ class LeaseTest(unittest.TestCase):
                         control["terminate"] = True
                     if cancel and beats["n"] == 1:
                         control["cancel_attempt_ids"] = ["00000000-0000-4000-8000-000000000022"]
-                    body = {"protocol_version": 1, "control": control}
+                    body = {"protocol_version": 2, "control": control}
                 elif self.path.endswith("/progress"):
                     payload = json.loads(raw.decode() or "{}")
                     if cancel and payload.get("percent") == 99:
                         _write(self, {"code": "attempt_not_active"}, status=409)
                         return
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 elif self.path.endswith("/lease"):
                     release.set()
                     control = dict(idle)
                     if lease_drain:
                         control["drain"] = True
                     body = {
-                        "protocol_version": 1,
+                        "protocol_version": 2,
                         "lease_expires_at": deadline,
                         "attempt_deadline": deadline,
                         "control": control,
                     }
                 elif self.path.endswith("/stopped"):
                     release.set()
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 else:
-                    body = {}
+                    body = {"protocol_version": 2, "control": {}}
                 _write(self, body)
 
             def do_GET(self):
@@ -1913,7 +1942,7 @@ def _stamp(moment):
 
 def _hello(session_id, lease_seconds, beat):
     return {
-        "protocol_version": 1,
+        "protocol_version": 2,
         "session_id": session_id,
         "session_token": "ab" * 32,
         "control": {"cancel_attempt_ids": [], "drain": False, "terminate": False},

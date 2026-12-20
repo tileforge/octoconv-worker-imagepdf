@@ -1,33 +1,61 @@
-# octoconv-worker-imagepdf
+# 🐙 OctoConv ImagePDF Worker
 
-Outbound Worker Protocol version 1 client for capability `octoconv.convert.imagepdf` version 1. One PNG becomes one single-page PDF. The process dials the core and the file URLs. It does not open Postgres, Redis, or a Go package.
+Wrap one PNG in a single-page PDF with img2pdf. Run the converter locally or use
+the Python client to test Worker Protocol v2.
 
-The published schema in `schema/v1.schema.json` and the manifest in `schema/manifest-imagepdf.json` are copied from `tileforge/octoconv` commit `756c4ab242779c3d3c5a5a9400450fd63f6633d8`. `testdata/sample.png` is the same bytes as `internal/e2e/testdata/sample.png` in that commit. `core_sha` of that core stays `02fcd190d6b01df08c955abb2937019a46aaf8c6`.
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/readme/hero-mobile.svg">
+    <img src="assets/readme/hero.svg" width="100%"
+         alt="One PNG image on a single PDF page.">
+  </picture>
+</p>
 
-## Run
+[Quick start](#quick-start) · [Worker setup](docs/worker.md) · [Manifest](schema/manifest-imagepdf.json) · [Sample PNG](testdata/sample.png)
 
-Set `IMAGEPDF_CORE_URL` to an `https://` core URL, plus `IMAGEPDF_CLIENT_CERT`, `IMAGEPDF_CLIENT_KEY`, `IMAGEPDF_CLIENT_CA`, and `IMAGEPDF_WORKER_ID`. `IMAGEPDF_MANIFEST_PATH` defaults to `schema/manifest-imagepdf.json`. A plaintext URL is refused. A redirect is not followed. `IMAGEPDF_FILE_ACCESS=gateway` refuses to start.
+## Quick start
 
-```sh
+Use Python 3.11 or later. Run the example from this repository. It writes
+`sample.pdf` next to the checkout's README and verifies the page count.
+No running Core or worker certificate is required.
+
+```bash
 python3 -m venv .venv
-.venv/bin/pip install -e .
-.venv/bin/python -m octoconv_worker_imagepdf
+.venv/bin/python -m pip install -e .
+.venv/bin/python - <<'PY'
+from pathlib import Path
+from pypdf import PdfReader
+from octoconv_worker_imagepdf.convert import png_to_pdf
+
+pdf = Path("sample.pdf")
+pdf.write_bytes(png_to_pdf(Path("testdata/sample.png").read_bytes()))
+assert len(PdfReader(pdf).pages) == 1
+print(pdf.resolve())
+PY
 ```
 
-The process opens one session and pulls on it until the core says drain or terminate. Drain, including a drain carried on the lease response or a heartbeat while the worker is idle, deletes the session before the next pull. An attempt in hand still finishes first. Terminate on hello, pull, heartbeat, or lease stops further pulls. An assignment that arrives after terminate, or whose id was cancelled on the pull or on a heartbeat while that pull was in flight, is reported stopped and is not fetched. The process waits until an in-flight stopped report finishes. It heartbeats the session. While an attempt is in hand it renews the lease until that lease covers the attempt deadline. The renewal request ends at the current lease expiry. A failed renewal, including a truncated response, is sent again before the lease expires. Terminate, cancel, and a lost lease are reported as stopped. A cancel that lands during conversion is not followed by progress 99. A cancel that arrives while a progress request is in flight is handled as stopped. A stop already reported when progress 99 returns skips the upload. A stop during a failure report does not leave the process. The lease keeps renewing until the core accepts completion. A plaintext file URL is refused before the fetch. The core client API still answers png to pdf with 422, and a pull for this capability still comes back empty. This process does not change that binary.
+## Protocol status
 
-## Budget
+| Property | Value |
+|---|---|
+| Input and output | One PNG → one PDF page |
+| Capability | `octoconv.convert.imagepdf` version 1 |
+| Wire format | [Worker Protocol v2](https://github.com/tileforge/octoconv/blob/main/docs/WORKER-PROTOCOL.md) |
+| Assignment parameters | Omit the field or send `{}` |
 
-Thirty runs of `testdata/sample.png` set the attempt budget to the ceiling of p99 times 2, and at least 10 seconds. A job still caps the attempt at its own deadline.
+**Core currently keeps this capability idle.** A registered worker can
+open a session and pull. The scheduler returns no assignments and the
+public API rejects PNG to PDF. Standalone has no ImagePDF profile.
+[Worker setup](docs/worker.md) covers registration and integration testing.
 
-```sh
+## Verification
+
+```bash
+.venv/bin/python -m unittest discover -s tests
 .venv/bin/python -m octoconv_worker_imagepdf.measure
 ```
 
-The run in `measurements/sample-png-30.json` was taken at 2026-11-11T08:40:02Z with Python 3.15.2 and img2pdf 0.6.3. Nearest-rank p99 was 0.010163 seconds, so the budget is 10 seconds. That integer stays in this repository.
-
-## Tests
-
-```sh
-.venv/bin/python -m unittest discover -s tests
-```
+The [recorded 30-run sample](measurements/sample-png-30.json) measured
+a nearest-rank p99 of 0.010163 seconds. The local budget calculation
+rounds up twice the p99 and applies a 10-second minimum. It does not
+configure Core. Run the measurement on your host for a local result.

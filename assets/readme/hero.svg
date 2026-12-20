@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+  <title id="title">OctoConv ImagePDF Worker</title>
+  <desc id="desc">One PNG image on a single PDF page.</desc>
+  <rect width="100%" height="100%" rx="24" fill="#101A22"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+  <g transform="translate(54 12)">
+<text x="0" y="52" font-size="22" fill="#79D5BC" font-weight="620" letter-spacing="2">IMG2PDF</text>
+    <text x="0" y="133" font-size="64" fill="#F2F5F4" font-weight="700" >Turn a PNG</text>
+    <text x="0" y="202" font-size="64" fill="#F2F5F4" font-weight="700" >into a PDF</text>
+    <text x="0" y="285" font-size="25" fill="#A8B9C4" font-weight="500" >One image · one page</text>
+</g>
+    <path d="M557 48V312" stroke="#324953" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    <g transform="translate(591 39)">
+<rect x="19" y="52" width="206" height="152" rx="12" fill="#213742"/>
+    <g transform="translate(37 68)">
+<rect x="0" y="0" width="170" height="120" rx="9" fill="#458A80"/>
+    <circle cx="125" cy="32" r="15" fill="#E7FFEE"/>
+    <path d="M0 94 48 33 108 108 139 75 170 103V120H0Z" fill="#B7EFE0"/>
+    <path d="M0 103 45 62 97 120H0Z" fill="#28575A"/>
+</g>
+<path d="M259 127H313M297 111L313 127 297 143" stroke="#79D5BC" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+<g transform="translate(368 21)">
+<path d="M0 0H142L176 34V212H0Z" fill="#F2F5F4"/>
+    <path d="M142 0V34H176Z" fill="#79D5BC"/>
+    <g transform="translate(12 54) scale(.89)">
+    <rect x="0" y="0" width="170" height="120" rx="9" fill="#458A80"/>
+    <circle cx="125" cy="32" r="15" fill="#E7FFEE"/>
+    <path d="M0 94 48 33 108 108 139 75 170 103V120H0Z" fill="#B7EFE0"/>
+    <path d="M0 103 45 62 97 120H0Z" fill="#28575A"/>
+    </g>
+</g>
+<text x="122" y="270" font-size="23" fill="#A8B9C4" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">PNG</text>
+    <text x="456" y="270" font-size="23" fill="#79D5BC" font-weight="600" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">PDF</text>
+</g>
+  </g>
+</svg>

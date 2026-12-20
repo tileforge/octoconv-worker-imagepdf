@@ -12,12 +12,14 @@ from pathlib import Path
 
 from octoconv_worker_imagepdf.convert import png_to_pdf
 from octoconv_worker_imagepdf.messages import (
+    PROTOCOL_VERSION,
     complete_request,
     dumps,
     fail_request,
     hello_request,
     manifest_sha256,
     progress_request,
+    protocol_only,
     pull_request,
     stopped_request,
 )
@@ -93,6 +95,7 @@ def core_context():
     core = os.environ.get("IMAGEPDF_CORE_URL", "")
     require_https(core)
     ctx = ssl.create_default_context(cafile=os.environ.get("IMAGEPDF_CLIENT_CA") or None)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     cert = os.environ.get("IMAGEPDF_CLIENT_CERT")
     key = os.environ.get("IMAGEPDF_CLIENT_KEY")
     if cert and key:
@@ -130,22 +133,30 @@ def post_json(core, ctx, path, body, token="", attempt="", timeout=60):
         except json.JSONDecodeError:
             code = ""
         raise ProtocolError(status, code)
+    return decode_reply(status, payload)
+
+
+def decode_reply(status, payload):
     if not payload:
         return {}
-    return json.loads(payload)
+    reply = json.loads(payload)
+    if not isinstance(reply, dict) or reply.get("protocol_version") != PROTOCOL_VERSION:
+        raise ProtocolError(status, "incompatible_protocol")
+    return reply
 
 
 def delete_session(core, ctx, session, token):
-    status, _ = request(
+    status, payload = request(
         "DELETE",
         core + "/worker/v1/sessions/" + session,
-        body=dumps({"protocol_version": 1}),
+        body=dumps(protocol_only()),
         headers=_headers(token, "", "application/json"),
         context=ctx,
         limit=1024 * 1024,
     )
     if status < 200 or status >= 300:
         raise ProtocolError(status, "")
+    decode_reply(status, payload)
 
 
 def post_stopped(core, ctx, token, assignment, reason):
@@ -264,7 +275,7 @@ def renew_loop(core, ctx, token, assignment, lease_seconds, run, flag, done):
                     core,
                     ctx,
                     "/worker/v1/attempts/" + assignment["attempt_id"] + "/lease",
-                    {"protocol_version": 1},
+                    protocol_only(),
                     token,
                     assignment.get("attempt_token", ""),
                     timeout=timeout,
@@ -322,7 +333,7 @@ def serve(core, ctx, worker_id, manifest_sha, free_slots=1):
                     core,
                     ctx,
                     "/worker/v1/sessions/" + session + "/heartbeat",
-                    {"protocol_version": 1},
+                    protocol_only(),
                     token,
                 )
             except (ProtocolError, OriginRejected, OSError):
@@ -382,8 +393,11 @@ def serve(core, ctx, worker_id, manifest_sha, free_slots=1):
 
 def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=None):
     flag = StopFlag()
-    if assignment.get("capability_id") != CAPABILITY_ID:
+    version = assignment.get("capability_version")
+    if assignment.get("capability_id") != CAPABILITY_ID or type(version) is not int or version != 1:
         return fail(core, ctx, token, assignment, run, flag, "engine_error", "capability")
+    if assignment.get("parameters", {}) != {}:
+        return fail(core, ctx, token, assignment, run, flag, "engine_error", "parameters")
     inputs = assignment.get("inputs") or []
     outputs = assignment.get("outputs") or []
     if len(inputs) != 1 or len(outputs) != 1:
