@@ -88,6 +88,47 @@ class SchemaTest(unittest.TestCase):
                 self.assertTrue(send.call_args.args[1].endswith("/fail"))
                 validator().validate(json.loads(send.call_args.kwargs["body"]))
 
+    def test_control_precedes_assignment_validation(self):
+        assignment = _assignment("https://files.example/in", "https://files.example/out")
+        assignment["parameters"] = {"dpi": 150}
+        for reason, control in (
+            ("cancel", {"cancel_attempt_ids": [assignment["attempt_id"]]}),
+            ("terminate", {"terminate": True}),
+        ):
+            with self.subTest(reason=reason), patch.object(client_mod, "request") as send:
+                send.return_value = (200, b'{"protocol_version":2}')
+                finish_assignment("https://core.example", None, "token", assignment, Run(), 30, control)
+                send.assert_called_once()
+                self.assertTrue(send.call_args.args[1].endswith("/stopped"))
+                self.assertEqual(json.loads(send.call_args.kwargs["body"])["reason"], reason)
+
+    def test_delete_ignores_success_payload(self):
+        with patch.object(client_mod, "request", return_value=(200, b"closed")) as send:
+            client_mod.delete_session("https://core.example", None, "sess", "token")
+            self.assertEqual(json.loads(send.call_args.kwargs["body"]), {"protocol_version": 2})
+
+    def test_storage_tls_failure_reports_once_on_core_context(self):
+        core_ctx, storage_ctx = object(), object()
+        until = _stamp(datetime.now(timezone.utc) + timedelta(hours=1))
+        assignment = _assignment("https://files.example/in", "https://files.example/out", until, until)
+        for failed, message in (("GET", "input"), ("PUT", "output")):
+            def send(method, url, **kwargs):
+                if method in ("GET", "PUT"):
+                    self.assertIs(kwargs["context"], storage_ctx)
+                    if method == failed:
+                        raise ssl.SSLError("handshake")
+                    return 200, SAMPLE.read_bytes()
+                self.assertIs(kwargs["context"], core_ctx)
+                return 200, b'{"protocol_version":2}'
+
+            with self.subTest(method=failed), patch.object(client_mod, "request", side_effect=send) as calls:
+                finish_assignment("https://core.example", core_ctx, "token", assignment, Run(), 30,
+                                  file_ctx=storage_ctx)
+                failures = [c for c in calls.call_args_list if c.args[1].endswith("/fail")]
+                self.assertEqual(len(failures), 1)
+                self.assertEqual(json.loads(failures[0].kwargs["body"])["message"], message)
+                self.assertFalse(any(c.args[1].endswith("/complete") for c in calls.call_args_list))
+
 
 class OriginTest(unittest.TestCase):
     def test_plaintext_is_rejected(self):
