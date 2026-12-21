@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "octoconv-worker-imagepdf"
 version = "0.1.0"
-description = "Outbound Worker Protocol v1 client that converts one PNG to one PDF."
+description = "Outbound Worker Protocol v2 client that converts one PNG to one PDF."
 requires-python = ">=3.11"
 dependencies = [
   "img2pdf>=0.5.1",

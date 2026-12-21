@@ -1,4 +1,4 @@
-"""Protocol v1 message bodies. The published schema is the check."""
+"""Protocol v2 message bodies. The published schema is the check."""
 
 import hashlib
 import json
@@ -6,6 +6,8 @@ from pathlib import Path
 
 import jsonschema
 from jsonschema import Draft202012Validator
+
+PROTOCOL_VERSION = 2
 
 _ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = _ROOT / "schema" / "v1.schema.json"
@@ -25,9 +27,14 @@ def manifest_sha256(path: Path | None = None) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def protocol_only() -> dict:
+    """Version-only requests for heartbeat, renewal and session close."""
+    return {"protocol_version": PROTOCOL_VERSION}
+
+
 def hello_request(worker_id: str, manifest_sha: str, free_slots: int) -> dict:
     return {
-        "protocol_version": 1,
+        "protocol_version": PROTOCOL_VERSION,
         "worker_id": worker_id,
         "manifest_sha256": manifest_sha,
         "free_slots": free_slots,
@@ -36,7 +43,7 @@ def hello_request(worker_id: str, manifest_sha: str, free_slots: int) -> dict:
 
 def pull_request(pull_request_id: str, free_slots: int, wait_seconds: int) -> dict:
     return {
-        "protocol_version": 1,
+        "protocol_version": PROTOCOL_VERSION,
         "pull_request_id": pull_request_id,
         "free_slots": free_slots,
         "wait_seconds": wait_seconds,
@@ -44,12 +51,12 @@ def pull_request(pull_request_id: str, free_slots: int, wait_seconds: int) -> di
 
 
 def progress_request(percent: int) -> dict:
-    return {"protocol_version": 1, "percent": percent}
+    return {"protocol_version": PROTOCOL_VERSION, "percent": percent}
 
 
 def complete_request(pdf: bytes) -> dict:
     return {
-        "protocol_version": 1,
+        "protocol_version": PROTOCOL_VERSION,
         "artifacts": [
             {
                 "role": "primary",
@@ -64,12 +71,12 @@ def complete_request(pdf: bytes) -> dict:
 
 
 def stopped_request(reason: str) -> dict:
-    return {"protocol_version": 1, "reason": reason}
+    return {"protocol_version": PROTOCOL_VERSION, "reason": reason}
 
 
 def fail_request(engine_code: str, message: str) -> dict:
     return {
-        "protocol_version": 1,
+        "protocol_version": PROTOCOL_VERSION,
         "engine_code": engine_code,
         "message": message,
     }

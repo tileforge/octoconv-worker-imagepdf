@@ -12,12 +12,14 @@ from pathlib import Path
 
 from octoconv_worker_imagepdf.convert import png_to_pdf
 from octoconv_worker_imagepdf.messages import (
+    PROTOCOL_VERSION,
     complete_request,
     dumps,
     fail_request,
     hello_request,
     manifest_sha256,
     progress_request,
+    protocol_only,
     pull_request,
     stopped_request,
 )
@@ -93,6 +95,7 @@ def core_context():
     core = os.environ.get("IMAGEPDF_CORE_URL", "")
     require_https(core)
     ctx = ssl.create_default_context(cafile=os.environ.get("IMAGEPDF_CLIENT_CA") or None)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     cert = os.environ.get("IMAGEPDF_CLIENT_CERT")
     key = os.environ.get("IMAGEPDF_CLIENT_KEY")
     if cert and key:
@@ -130,16 +133,23 @@ def post_json(core, ctx, path, body, token="", attempt="", timeout=60):
         except json.JSONDecodeError:
             code = ""
         raise ProtocolError(status, code)
+    return decode_reply(status, payload)
+
+
+def decode_reply(status, payload):
     if not payload:
         return {}
-    return json.loads(payload)
+    reply = json.loads(payload)
+    if not isinstance(reply, dict) or reply.get("protocol_version") != PROTOCOL_VERSION:
+        raise ProtocolError(status, "incompatible_protocol")
+    return reply
 
 
 def delete_session(core, ctx, session, token):
     status, _ = request(
         "DELETE",
         core + "/worker/v1/sessions/" + session,
-        body=dumps({"protocol_version": 1}),
+        body=dumps(protocol_only()),
         headers=_headers(token, "", "application/json"),
         context=ctx,
         limit=1024 * 1024,
@@ -264,7 +274,7 @@ def renew_loop(core, ctx, token, assignment, lease_seconds, run, flag, done):
                     core,
                     ctx,
                     "/worker/v1/attempts/" + assignment["attempt_id"] + "/lease",
-                    {"protocol_version": 1},
+                    protocol_only(),
                     token,
                     assignment.get("attempt_token", ""),
                     timeout=timeout,
@@ -297,7 +307,7 @@ def renew_loop(core, ctx, token, assignment, lease_seconds, run, flag, done):
         watcher.join(timeout=2)
 
 
-def serve(core, ctx, worker_id, manifest_sha, free_slots=1):
+def serve(core, ctx, worker_id, manifest_sha, free_slots=1, *, file_ctx=None):
     hello = post_json(
         core,
         ctx,
@@ -322,7 +332,7 @@ def serve(core, ctx, worker_id, manifest_sha, free_slots=1):
                     core,
                     ctx,
                     "/worker/v1/sessions/" + session + "/heartbeat",
-                    {"protocol_version": 1},
+                    protocol_only(),
                     token,
                 )
             except (ProtocolError, OriginRejected, OSError):
@@ -367,7 +377,7 @@ def serve(core, ctx, worker_id, manifest_sha, free_slots=1):
                 time.sleep(0.2)
                 continue
             result = finish_assignment(
-                core, ctx, token, assignments[0], run, lease_seconds, control
+                core, ctx, token, assignments[0], run, lease_seconds, control, file_ctx=file_ctx
             )
             if control.get("terminate") or run.terminated:
                 return result
@@ -380,23 +390,10 @@ def serve(core, ctx, worker_id, manifest_sha, free_slots=1):
         beat_thread.join(timeout=5)
 
 
-def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=None):
+def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=None, *, file_ctx=None):
+    if file_ctx is None:
+        file_ctx = ctx
     flag = StopFlag()
-    if assignment.get("capability_id") != CAPABILITY_ID:
-        return fail(core, ctx, token, assignment, run, flag, "engine_error", "capability")
-    inputs = assignment.get("inputs") or []
-    outputs = assignment.get("outputs") or []
-    if len(inputs) != 1 or len(outputs) != 1:
-        return fail(core, ctx, token, assignment, run, flag, "engine_error", "assignment")
-    source = inputs[0]
-    target = outputs[0]
-    if source.get("format") != "png" or target.get("format") != "pdf":
-        return fail(core, ctx, token, assignment, run, flag, "engine_error", "format")
-    require_https(source["href"])
-    require_https(target["href"])
-    if parse_time(assignment.get("attempt_deadline")) is None or parse_time(assignment.get("lease_expires_at")) is None:
-        return fail(core, ctx, token, assignment, run, flag, "engine_error", "assignment")
-    attempt_id = assignment["attempt_id"]
     done = threading.Event()
     with run.lock:
         run.flag = flag
@@ -423,11 +420,34 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
         apply_control(run, core, ctx, token, control or {})
         if flag.outcome:
             return None
+        version = assignment.get("capability_version")
+        if assignment.get("capability_id") != CAPABILITY_ID or type(version) is not int or version != 1:
+            return fail(core, ctx, token, assignment, run, flag, "engine_error", "capability")
+        if assignment.get("parameters", {}) != {}:
+            return fail(core, ctx, token, assignment, run, flag, "engine_error", "parameters")
+        inputs = assignment.get("inputs") or []
+        outputs = assignment.get("outputs") or []
+        if len(inputs) != 1 or len(outputs) != 1:
+            return fail(core, ctx, token, assignment, run, flag, "engine_error", "assignment")
+        source = inputs[0]
+        target = outputs[0]
+        if source.get("format") != "png" or target.get("format") != "pdf":
+            return fail(core, ctx, token, assignment, run, flag, "engine_error", "format")
+        require_https(source["href"])
+        require_https(target["href"])
+        if parse_time(assignment.get("attempt_deadline")) is None or parse_time(assignment.get("lease_expires_at")) is None:
+            return fail(core, ctx, token, assignment, run, flag, "engine_error", "assignment")
+        attempt_id = assignment["attempt_id"]
         renewer.start()
         started = True
         if flag.outcome:
             return None
-        status, png = request("GET", source["href"], context=ctx, limit=100 * 1024 * 1024)
+        try:
+            status, png = request("GET", source["href"], context=file_ctx, limit=100 * 1024 * 1024)
+        except (OSError, http.client.HTTPException):
+            if flag.outcome:
+                return None
+            return fail(core, ctx, token, assignment, run, flag, "engine_error", "input")
         if flag.outcome:
             return None
         if status < 200 or status >= 300:
@@ -473,14 +493,19 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
             return None
         if flag.outcome:
             return None
-        put_status, _ = request(
-            "PUT",
-            target["href"],
-            body=pdf,
-            headers={"Content-Type": "application/pdf"},
-            context=ctx,
-            limit=1024 * 1024,
-        )
+        try:
+            put_status, _ = request(
+                "PUT",
+                target["href"],
+                body=pdf,
+                headers={"Content-Type": "application/pdf"},
+                context=file_ctx,
+                limit=1024 * 1024,
+            )
+        except (OSError, http.client.HTTPException):
+            if flag.outcome:
+                return None
+            return fail(core, ctx, token, assignment, run, flag, "engine_error", "output")
         if flag.outcome:
             return None
         if put_status < 200 or put_status >= 300:
@@ -552,6 +577,9 @@ def main():
     worker_id = os.environ["IMAGEPDF_WORKER_ID"]
     manifest = os.environ.get("IMAGEPDF_MANIFEST_PATH")
     digest = manifest_sha256(Path(manifest) if manifest else None)
-    serve(core, ctx, worker_id, digest)
+    # Signed file URLs use the installation CA and no worker certificate.
+    # Core alone requires mutual TLS 1.3.
+    file_ctx = ssl.create_default_context(cafile=os.environ.get("IMAGEPDF_CLIENT_CA") or None)
+    serve(core, ctx, worker_id, digest, file_ctx=file_ctx)
 
 
