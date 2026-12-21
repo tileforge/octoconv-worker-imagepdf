@@ -43,10 +43,17 @@ PY
 | Wire format | [Worker Protocol v2](https://github.com/tileforge/octoconv/blob/main/docs/WORKER-PROTOCOL.md) |
 | Assignment parameters | Omit the field or send `{}` |
 
-**Core currently keeps this capability idle.** A registered worker can
-open a session and pull. The scheduler returns no assignments and the
-public API rejects PNG to PDF. Standalone has no ImagePDF profile.
-[Worker setup](docs/worker.md) covers registration and integration testing.
+## Use with OctoConv
+
+With a [Standalone](https://github.com/tileforge/octoconv/tree/main/deploy/standalone)
+version that includes the `imagepdf` profile, add `imagepdf` to
+`COMPOSE_PROFILES` in `deploy/standalone/.env`. Run `docker compose up -d --build`
+from that directory. The profile is independent of the libvips `image` worker.
+
+Check that `GET /v1/formats` lists PNG to PDF under `operations.convert.image`.
+Send a multipart `POST /v1/jobs` with `file` set to the PNG, `operation=convert`
+and `target=pdf`. Use the same API key to poll the returned job ID.
+[Worker setup](docs/worker.md) covers older configurations and manual registration.
 
 ## Verification
 

@@ -89,18 +89,29 @@ def renew_wait(lease_seconds, lease_until, deadline, now):
     return remaining / 2
 
 
-def core_context():
-    if os.environ.get("IMAGEPDF_FILE_ACCESS") == "gateway":
-        raise SystemExit("gateway file access is not implemented")
-    core = os.environ.get("IMAGEPDF_CORE_URL", "")
-    require_https(core)
-    ctx = ssl.create_default_context(cafile=os.environ.get("IMAGEPDF_CLIENT_CA") or None)
+def settings():
+    """Choose one complete identity. Never mix old and new credentials."""
+    fields = ("CORE_URL", "CLIENT_CERT", "CLIENT_KEY", "CLIENT_CA", "WORKER_ID", "MANIFEST_PATH")
+    prefix = "IMAGEPDF_"
+    if any("IMAGEPDF_PROTOCOL_" + name in os.environ for name in fields):
+        prefix = "IMAGEPDF_PROTOCOL_"
+    values = {name: os.environ.get(prefix + name, "") for name in fields}
+    for name in fields:
+        if name == "MANIFEST_PATH" and prefix == "IMAGEPDF_":
+            continue
+        if not values[name]:
+            raise SystemExit(f"missing {prefix}{name}")
+    if os.environ.get("IMAGEPDF_FILE_ACCESS", "direct") != "direct":
+        raise SystemExit("only direct file access is supported")
+    require_https(values["CORE_URL"])
+    return values
+
+
+def core_context(config):
+    ctx = ssl.create_default_context(cafile=config["CLIENT_CA"])
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    cert = os.environ.get("IMAGEPDF_CLIENT_CERT")
-    key = os.environ.get("IMAGEPDF_CLIENT_KEY")
-    if cert and key:
-        ctx.load_cert_chain(cert, key)
-    return core.rstrip("/"), ctx
+    ctx.load_cert_chain(config["CLIENT_CERT"], config["CLIENT_KEY"])
+    return config["CORE_URL"].rstrip("/"), ctx
 
 
 def _headers(token, attempt, content_type):
@@ -316,6 +327,9 @@ def serve(core, ctx, worker_id, manifest_sha, free_slots=1, *, file_ctx=None):
     )
     session = hello["session_id"]
     token = hello["session_token"]
+    if hello.get("file_access") != "direct":
+        delete_session(core, ctx, session, token)
+        raise ProtocolError(200, "unsupported_file_access")
     stop = threading.Event()
     run = Run()
     lease_seconds = hello.get("lease_seconds")
@@ -467,7 +481,7 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
             return None
         try:
             pdf = png_to_pdf(png)
-        except (ValueError, img2pdf_error()):
+        except (ValueError, OSError, img2pdf_error()):
             if flag.outcome:
                 return None
             return fail(core, ctx, token, assignment, run, flag, "engine_error", "convert")
@@ -573,13 +587,14 @@ def fail(core, ctx, token, assignment, run, flag, engine_code, message):
 
 
 def main():
-    core, ctx = core_context()
-    worker_id = os.environ["IMAGEPDF_WORKER_ID"]
-    manifest = os.environ.get("IMAGEPDF_MANIFEST_PATH")
+    config = settings()
+    core, ctx = core_context(config)
+    worker_id = config["WORKER_ID"]
+    manifest = config["MANIFEST_PATH"]
     digest = manifest_sha256(Path(manifest) if manifest else None)
     # Signed file URLs use the installation CA and no worker certificate.
     # Core alone requires mutual TLS 1.3.
-    file_ctx = ssl.create_default_context(cafile=os.environ.get("IMAGEPDF_CLIENT_CA") or None)
+    file_ctx = ssl.create_default_context(cafile=config["CLIENT_CA"])
     serve(core, ctx, worker_id, digest, file_ctx=file_ctx)
 
 

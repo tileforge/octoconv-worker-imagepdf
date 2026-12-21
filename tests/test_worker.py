@@ -1,6 +1,7 @@
 import ast
 import http.server
 import json
+import os
 import ssl
 import subprocess
 import threading
@@ -32,6 +33,46 @@ from octoconv_worker_imagepdf.origin import OriginRejected, request, require_htt
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "testdata" / "sample.png"
+
+
+class SettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.values = {
+            "CORE_URL": "https://core:8443",
+            "CLIENT_CERT": "/identity/public.crt",
+            "CLIENT_KEY": "/identity/private.key",
+            "CLIENT_CA": "/identity/ca.crt",
+            "WORKER_ID": "00000000-0000-4000-8000-000000000001",
+            "MANIFEST_PATH": "/identity/manifest.json",
+        }
+
+    def test_standalone_and_original_configuration(self):
+        for prefix in ("IMAGEPDF_", "IMAGEPDF_PROTOCOL_"):
+            env = {prefix + k: v for k, v in self.values.items()}
+            with self.subTest(prefix=prefix), patch.dict(os.environ, env, clear=True):
+                self.assertEqual(client_mod.settings(), self.values)
+                del os.environ[prefix + "MANIFEST_PATH"]
+                if prefix == "IMAGEPDF_":
+                    self.assertFalse(client_mod.settings()["MANIFEST_PATH"])
+                else:
+                    with self.assertRaises(SystemExit):
+                        client_mod.settings()
+
+    def test_partial_identity_cannot_borrow_legacy_credentials(self):
+        env = {"IMAGEPDF_" + k: v for k, v in self.values.items()}
+        env["IMAGEPDF_PROTOCOL_CORE_URL"] = "https://other.example"
+        with patch.dict(os.environ, env, clear=True), self.assertRaises(SystemExit):
+            client_mod.settings()
+
+    def test_gateway_closes_session_before_pull(self):
+        reply = {"session_id": "id", "session_token": "token", "file_access": "gateway"}
+        with patch.object(client_mod, "post_json", return_value=reply) as post, patch.object(
+            client_mod, "delete_session"
+        ) as close:
+            with self.assertRaises(client_mod.ProtocolError):
+                serve("https://core.example", None, "worker", "ab" * 32)
+            post.assert_called_once()
+            close.assert_called_once_with("https://core.example", None, "id", "token")
 
 
 class ConvertTest(unittest.TestCase):

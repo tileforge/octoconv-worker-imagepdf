@@ -10,11 +10,23 @@ Its schema ID ends in `v2`. The filename and `/worker/v1/` paths are stable.
 The capability version stays at 1. The worker rejects unknown parameters
 and mismatched capabilities before requesting any files.
 
-The [Core scheduler](https://github.com/tileforge/octoconv/blob/main/internal/workerproto/schedule.go)
-deliberately returns an empty pull for ImagePDF. The session and conversion
-tests use a local HTTPS server for assignment, cancellation and lease handling.
+Core must support ImagePDF dispatch. Older installations can open sessions
+but always return empty pulls for this capability. With a matching Core,
+PNG to PDF uses the image quota and timeout. Only an enabled, approved
+`octoconv.convert.imagepdf` worker can receive the job.
 
-## Open a test session
+## Standalone
+
+Add `imagepdf` to `COMPOSE_PROFILES` for a local worker or to `REMOTE_WORKERS`
+for remote enrollment. For a remote worker follow the [enrollment guide](https://github.com/tileforge/octoconv/blob/main/deploy/standalone/REMOTE.md)
+with `--type imagepdf`. The launcher arguments are
+`remote IMAGEPDF python -m octoconv_worker_imagepdf`.
+
+The launcher supplies the six `IMAGEPDF_PROTOCOL_*` settings. All six
+are required together, including `IMAGEPDF_PROTOCOL_MANIFEST_PATH`.
+If any is present, the worker ignores the older connection variables.
+
+## Manual configuration
 
 Use a Core installation with the exact manifest approved for the UUID in
 `worker.id`. Use an operator-issued certificate and matching key. After
