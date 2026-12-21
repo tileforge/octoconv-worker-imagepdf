@@ -42,7 +42,9 @@ export IMAGEPDF_MANIFEST_PATH=schema/manifest-imagepdf.json
 .venv/bin/python -m octoconv_worker_imagepdf
 ```
 
-The manifest path above is the default. The CLI uses mutual TLS 1.3
+The manifest path above is the default. Legacy configurations that omit
+`IMAGEPDF_CLIENT_CA` use system trust for both connections. Standalone
+requires an explicit installation CA. The CLI uses mutual TLS 1.3
 for Core and a separate HTTPS context for signed file links. Both trust
 the configured CA. The CLI only presents the worker certificate to Core.
 The client refuses redirects and rejects `IMAGEPDF_FILE_ACCESS=gateway`.

@@ -58,6 +58,21 @@ class SettingsTest(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         client_mod.settings()
 
+    def test_legacy_ca_falls_back_to_system_trust_for_both_connections(self):
+        env = {"IMAGEPDF_" + k: v for k, v in self.values.items() if k != "CLIENT_CA"}
+        with patch.dict(os.environ, env, clear=True), patch.object(
+            client_mod.ssl, "create_default_context"
+        ) as create, patch.object(client_mod, "manifest_sha256"), patch.object(client_mod, "serve"):
+            client_mod.main()
+            self.assertEqual(len(create.call_args_list), 2)
+            for request in create.call_args_list:
+                self.assertIsNone(request.kwargs["cafile"])
+            create.return_value.load_cert_chain.assert_called_once()
+
+        env = {k.replace("IMAGEPDF_", "IMAGEPDF_PROTOCOL_"): v for k, v in env.items()}
+        with patch.dict(os.environ, env, clear=True), self.assertRaisesRegex(SystemExit, "CLIENT_CA"):
+            client_mod.settings()
+
     def test_partial_identity_cannot_borrow_legacy_credentials(self):
         env = {"IMAGEPDF_" + k: v for k, v in self.values.items()}
         env["IMAGEPDF_PROTOCOL_CORE_URL"] = "https://other.example"

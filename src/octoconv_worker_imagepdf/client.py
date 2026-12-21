@@ -97,7 +97,7 @@ def settings():
         prefix = "IMAGEPDF_PROTOCOL_"
     values = {name: os.environ.get(prefix + name, "") for name in fields}
     for name in fields:
-        if name == "MANIFEST_PATH" and prefix == "IMAGEPDF_":
+        if name in ("CLIENT_CA", "MANIFEST_PATH") and prefix == "IMAGEPDF_":
             continue
         if not values[name]:
             raise SystemExit(f"missing {prefix}{name}")
@@ -108,7 +108,7 @@ def settings():
 
 
 def core_context(config):
-    ctx = ssl.create_default_context(cafile=config["CLIENT_CA"])
+    ctx = ssl.create_default_context(cafile=config["CLIENT_CA"] or None)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.load_cert_chain(config["CLIENT_CERT"], config["CLIENT_KEY"])
     return config["CORE_URL"].rstrip("/"), ctx
@@ -594,7 +594,7 @@ def main():
     digest = manifest_sha256(Path(manifest) if manifest else None)
     # Signed file URLs use the installation CA and no worker certificate.
     # Core alone requires mutual TLS 1.3.
-    file_ctx = ssl.create_default_context(cafile=config["CLIENT_CA"])
+    file_ctx = ssl.create_default_context(cafile=config["CLIENT_CA"] or None)
     serve(core, ctx, worker_id, digest, file_ctx=file_ctx)
 
 
