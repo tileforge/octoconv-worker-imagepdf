@@ -66,6 +66,9 @@ mise run lint
 mise run test
 ```
 
+The tests require `openssl` on `PATH` to generate a temporary TLS certificate
+for each run. The test suite removes it on exit.
+
 `build` installs the worker in editable mode in `.venv-mise/` so it can
 read the local schema and sample files. `test` prepares that environment
 and runs unittest. `lint` uses Ruff to check imports, syntax and common

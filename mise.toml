@@ -25,6 +25,6 @@ run = ".venv-mise/bin/python -m unittest discover -s tests"
 description = "Check staged files for more than 100 added lines"
 # Linked worktrees keep their index outside .git. Always read the staged diff.
 run = '''
-changes=$(git diff --cached --numstat --diff-filter=ACMR) || exit 1
+changes=$(git diff --cached --numstat) || exit 1
 printf '%s\n' "$changes" | awk -F '\t' '$1 ~ /^[0-9]+$/ && $1 > 100 { print $3 ": " $1 " staged additions"; bad=1 } END { exit bad }'
 '''
