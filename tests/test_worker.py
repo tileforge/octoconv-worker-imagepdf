@@ -4,15 +4,17 @@ import json
 import os
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from functools import cache
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
 from pypdf import PdfReader
-from io import BytesIO
 
 import octoconv_worker_imagepdf.client as client_mod
 from octoconv_worker_imagepdf.client import Run, finish_assignment, renew_wait, serve
@@ -65,8 +67,8 @@ class SettingsTest(unittest.TestCase):
         ) as create, patch.object(client_mod, "manifest_sha256"), patch.object(client_mod, "serve"):
             client_mod.main()
             self.assertEqual(len(create.call_args_list), 2)
-            for request in create.call_args_list:
-                self.assertIsNone(request.kwargs["cafile"])
+            for recorded_call in create.call_args_list:
+                self.assertIsNone(recorded_call.kwargs["cafile"])
             create.return_value.load_cert_chain.assert_called_once()
 
         env = {k.replace("IMAGEPDF_", "IMAGEPDF_PROTOCOL_"): v for k, v in env.items()}
@@ -168,10 +170,10 @@ class SchemaTest(unittest.TestCase):
         until = _stamp(datetime.now(timezone.utc) + timedelta(hours=1))
         assignment = _assignment("https://files.example/in", "https://files.example/out", until, until)
         for failed, message in (("GET", "input"), ("PUT", "output")):
-            def send(method, url, **kwargs):
+            def send(method, url, *, failure_method=failed, **kwargs):
                 if method in ("GET", "PUT"):
                     self.assertIs(kwargs["context"], storage_ctx)
-                    if method == failed:
+                    if method == failure_method:
                         raise ssl.SSLError("handshake")
                     return 200, SAMPLE.read_bytes()
                 self.assertIs(kwargs["context"], core_ctx)
@@ -2099,13 +2101,12 @@ def _write(handler, body, status=200):
     handler.wfile.write(payload)
 
 
+@cache
 def _local_cert():
-    directory = ROOT / ".venv-certs"
-    directory.mkdir(exist_ok=True)
+    directory = Path(unittest.enterModuleContext(tempfile.TemporaryDirectory()))
+    unittest.addModuleCleanup(_local_cert.cache_clear)
     cert = directory / "cert.pem"
     key = directory / "key.pem"
-    if cert.exists() and key.exists():
-        return cert, key
     subprocess.run(
         [
             "openssl",

@@ -1,0 +1,30 @@
+[tools]
+python = "3.14.11"
+uv = "0.14.0"
+ruff = "0.17.8"
+
+[tasks.build]
+description = "Build the editable worker in the local virtual environment"
+run = [
+  'uv venv --allow-existing --python "$(mise which python)" .venv-mise',
+  'uv pip install --python .venv-mise/bin/python -e .',
+]
+
+[tasks.lint]
+description = "Check the Python sources and tests with Ruff"
+sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "mise.toml"]
+run = "ruff check --select E4,E7,E9,F,I,B src tests"
+
+# External tools and services can change between runs.
+[tasks.test]
+description = "Run unittest against the editable worker and its bundled schema"
+depends = ["build"]
+run = ".venv-mise/bin/python -m unittest discover -s tests"
+
+[tasks."lint:large-files"]
+description = "Check staged files for more than 100 added lines"
+# Linked worktrees keep their index outside .git. Always read the staged diff.
+run = '''
+changes=$(git diff --cached --numstat) || exit 1
+printf '%s\n' "$changes" | awk -F '\t' '$1 ~ /^[0-9]+$/ && $1 > 100 { print $3 ": " $1 " staged additions"; bad=1 } END { exit bad }'
+'''

@@ -5,3 +5,7 @@ __pycache__/
 .pytest_cache/
 dist/
 *.egg-info/
+/.env
+/mise.local.toml
+/.ruff_cache/
+/.venv-mise/

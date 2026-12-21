@@ -57,6 +57,25 @@ and `target=pdf`. Use the same API key to poll the returned job ID.
 
 ## Verification
 
+From the repository root with [mise](https://mise.jdx.dev/), run
+
+```sh
+mise install
+mise run build
+mise run lint
+mise run test
+```
+
+The tests require `openssl` on `PATH` to generate a temporary TLS certificate
+for each run. The test suite removes it on exit.
+
+`build` installs the worker in editable mode in `.venv-mise/` so it can
+read the local schema and sample files. `test` prepares that environment
+and runs unittest. `lint` uses Ruff to check imports, syntax and common
+Python errors. The manual `.venv` setup above remains independent.
+
+For direct checks in the manual environment, run
+
 ```bash
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python -m octoconv_worker_imagepdf.measure
