@@ -4,10 +4,12 @@ import json
 import os
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from functools import cache
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -2099,13 +2101,12 @@ def _write(handler, body, status=200):
     handler.wfile.write(payload)
 
 
+@cache
 def _local_cert():
-    directory = ROOT / ".venv-certs"
-    directory.mkdir(exist_ok=True)
+    directory = Path(unittest.enterModuleContext(tempfile.TemporaryDirectory()))
+    unittest.addModuleCleanup(_local_cert.cache_clear)
     cert = directory / "cert.pem"
     key = directory / "key.pem"
-    if cert.exists() and key.exists():
-        return cert, key
     subprocess.run(
         [
             "openssl",
