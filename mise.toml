@@ -15,13 +15,16 @@ description = "Check the Python sources and tests with Ruff"
 sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "mise.toml"]
 run = "ruff check --select E4,E7,E9,F,I,B src tests"
 
+# External tools and services can change between runs.
 [tasks.test]
 description = "Run unittest against the editable worker and its bundled schema"
 depends = ["build"]
-sources = ["src/**/*.py", "tests/**/*", "schema/**/*", "testdata/**/*", "pyproject.toml", "mise.toml"]
 run = ".venv-mise/bin/python -m unittest discover -s tests"
 
 [tasks."lint:large-files"]
 description = "Check staged files for more than 100 added lines"
-sources = [".git/index"]
-run = '''git diff --cached --numstat --diff-filter=ACMR | awk -F '\t' '$1 ~ /^[0-9]+$/ && $1 > 100 { print $3 ": " $1 " staged additions"; bad=1 } END { exit bad }' '''
+# Linked worktrees keep their index outside .git. Always read the staged diff.
+run = '''
+changes=$(git diff --cached --numstat --diff-filter=ACMR) || exit 1
+printf '%s\n' "$changes" | awk -F '\t' '$1 ~ /^[0-9]+$/ && $1 > 100 { print $3 ": " $1 " staged additions"; bad=1 } END { exit bad }'
+'''
