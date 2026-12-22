@@ -24,6 +24,7 @@ from octoconv_worker_imagepdf.messages import (
     stopped_request,
 )
 from octoconv_worker_imagepdf.origin import OriginRejected, request, require_https
+from octoconv_worker_imagepdf.telemetry import Sampler
 
 CAPABILITY_ID = "octoconv.convert.imagepdf"
 
@@ -340,13 +341,14 @@ def serve(core, ctx, worker_id, manifest_sha, free_slots=1, *, file_ctx=None):
         interval = hello.get("heartbeat_interval_seconds")
         if not isinstance(interval, int) or interval < 1:
             interval = 10
+        sampler = Sampler()
         while not stop.wait(interval):
             try:
                 body = post_json(
                     core,
                     ctx,
                     "/worker/v1/sessions/" + session + "/heartbeat",
-                    protocol_only(),
+                    sampler.heartbeat(),
                     token,
                 )
             except (ProtocolError, OriginRejected, OSError):
