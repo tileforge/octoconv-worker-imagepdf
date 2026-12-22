@@ -18,7 +18,9 @@ def preview_receipts(png, assignment, file_ctx, stop, deadline):
     """Report only successful uploads. Keep the primary PDF independent."""
     if not assignment.get("extensions"):
         return []
-    budget = min(_MAX_WAIT, deadline - time.time() - 20)
+    now = time.time()
+    # Reserve time for the terminal call even if no renewal succeeds.
+    budget = min(_MAX_WAIT, deadline - now - 20, stop.preview_lease - now - 15)
     if budget <= 0 or not _SLOT.acquire(blocking=False):
         return []
     until = time.monotonic() + budget

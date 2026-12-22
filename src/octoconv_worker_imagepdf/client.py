@@ -41,6 +41,7 @@ class StopFlag:
     def __init__(self):
         self._lock = threading.Lock()
         self.outcome = ""
+        self.preview_lease = 0.0
 
     def claim(self, outcome):
         with self._lock:
@@ -315,6 +316,7 @@ def renew_loop(core, ctx, token, assignment, lease_seconds, run, flag, done):
                 with state_lock:
                     state["until"] = nxt
                     lease_until = nxt
+                    flag.preview_lease = nxt.timestamp()
     finally:
         stop.set()
         watcher.join(timeout=2)
@@ -455,6 +457,7 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
         if parse_time(assignment.get("attempt_deadline")) is None or parse_time(assignment.get("lease_expires_at")) is None:
             return fail(core, ctx, token, assignment, run, flag, "engine_error", "assignment")
         attempt_id = assignment["attempt_id"]
+        flag.preview_lease = parse_time(assignment["lease_expires_at"]).timestamp()
         renewer.start()
         started = True
         if flag.outcome:

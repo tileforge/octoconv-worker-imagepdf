@@ -20,7 +20,7 @@ class Previews(unittest.TestCase):
         plan = {"enabled": True, "format": "webp", "sizes": [128, 512],
                 "links": ["https://objects/a", "https://objects/b"]}
         args = (source.getvalue(), {"extensions": {"preview": plan}},
-                None, SimpleNamespace(outcome=None))
+                None, SimpleNamespace(outcome=None, preview_lease=time.time() + 60))
         self.assertEqual(preview_receipts(*args, time.time() + 1), [])
         put.assert_not_called()
         put.side_effect = [(503, b""), (200, b"")]
@@ -36,7 +36,7 @@ class Previews(unittest.TestCase):
     @patch("octoconv_worker_imagepdf.previews.request")
     def test_absent_or_invalid(self, put):
         for a in ({}, {"extensions": {"preview": {"enabled": True}}}):
-            self.assertEqual(preview_receipts(b"bad", a, None, None, 0), [])
+            self.assertEqual(preview_receipts(b"bad", a, None, SimpleNamespace(preview_lease=0), 0), [])
         put.assert_not_called()
 
     @patch("octoconv_worker_imagepdf.previews._MAX_WAIT", 0.25)
@@ -51,7 +51,7 @@ class Previews(unittest.TestCase):
         start = time.monotonic()
         try:
             got = preview_receipts(source.getvalue(), {"extensions": {"preview": plan}},
-                                   None, SimpleNamespace(outcome=None), time.time() + 60)
+                                   None, SimpleNamespace(outcome=None, preview_lease=time.time() + 60), time.time() + 60)
             self.assertEqual(got, [])
             self.assertLess(time.monotonic() - start, 2)
             put.assert_called_once()
