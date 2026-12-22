@@ -45,7 +45,9 @@ class Sampler:
         now = time.monotonic()
         result = {"uptime_seconds": int(now - _STARTED), "version": self.version}
         previous, self.last = self.last, None
-        if _read("/proc/self/cgroup") != "0::/":
+        # A host root process can also report 0::/. Only non-root cgroups
+        # expose cgroup.type. Skip both counters when the scope is uncertain.
+        if _read("/proc/self/cgroup") != "0::/" or _read("/sys/fs/cgroup/cgroup.type") != "domain":
             return result
         memory = _counter(_read("/sys/fs/cgroup/memory.current"))
         if memory is not None and memory < 2**53:
