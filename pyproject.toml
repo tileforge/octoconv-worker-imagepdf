@@ -9,6 +9,7 @@ description = "Outbound Worker Protocol v2 client that converts one PNG to one P
 requires-python = ">=3.11"
 dependencies = [
   "img2pdf>=0.5.1",
+  "pillow>=10",
   "jsonschema>=4.23",
   "pypdf>=5.1",
 ]

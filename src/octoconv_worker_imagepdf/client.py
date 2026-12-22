@@ -24,6 +24,7 @@ from octoconv_worker_imagepdf.messages import (
     stopped_request,
 )
 from octoconv_worker_imagepdf.origin import OriginRejected, request, require_https
+from octoconv_worker_imagepdf.previews import preview_receipts
 from octoconv_worker_imagepdf.telemetry import Sampler
 
 CAPABILITY_ID = "octoconv.convert.imagepdf"
@@ -40,6 +41,7 @@ class StopFlag:
     def __init__(self):
         self._lock = threading.Lock()
         self.outcome = ""
+        self.preview_lease = 0.0
 
     def claim(self, outcome):
         with self._lock:
@@ -314,6 +316,7 @@ def renew_loop(core, ctx, token, assignment, lease_seconds, run, flag, done):
                 with state_lock:
                     state["until"] = nxt
                     lease_until = nxt
+                    flag.preview_lease = nxt.timestamp()
     finally:
         stop.set()
         watcher.join(timeout=2)
@@ -454,6 +457,7 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
         if parse_time(assignment.get("attempt_deadline")) is None or parse_time(assignment.get("lease_expires_at")) is None:
             return fail(core, ctx, token, assignment, run, flag, "engine_error", "assignment")
         attempt_id = assignment["attempt_id"]
+        flag.preview_lease = parse_time(assignment["lease_expires_at"]).timestamp()
         renewer.start()
         started = True
         if flag.outcome:
@@ -526,6 +530,12 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
             return None
         if put_status < 200 or put_status >= 300:
             return fail(core, ctx, token, assignment, run, flag, "engine_error", "output")
+        completion = complete_request(pdf)
+        receipts = preview_receipts(png, assignment, file_ctx, flag, parse_time(assignment["attempt_deadline"]).timestamp())
+        if receipts:
+            completion["extensions"] = {"previews": receipts}
+        if flag.outcome:
+            return None
         result = post_attempt(
             core,
             ctx,
@@ -534,7 +544,7 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
             run,
             flag,
             "/worker/v1/attempts/" + attempt_id + "/complete",
-            complete_request(pdf),
+            completion,
         )
         if result is None:
             return None

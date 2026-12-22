@@ -16,7 +16,7 @@ def require_https(raw: str):
     return parsed
 
 
-def request(method, raw_url, body=None, headers=None, timeout=60, context=None, limit=8 * 1024 * 1024):
+def request(method, raw_url, body=None, headers=None, timeout=60, context=None, limit=8 * 1024 * 1024, *, read_body=True):
     parsed = require_https(raw_url)
     port = parsed.port or 443
     path = parsed.path or "/"
@@ -31,6 +31,8 @@ def request(method, raw_url, body=None, headers=None, timeout=60, context=None, 
         if 300 <= resp.status < 400:
             resp.read(1024)
             raise OriginRejected(raw_url)
+        if not read_body:
+            return resp.status, b""
         payload = resp.read(limit + 1)
         if len(payload) > limit:
             raise OriginRejected(raw_url)

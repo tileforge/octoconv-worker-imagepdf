@@ -63,3 +63,11 @@ It needs no database, queue or shared object store credentials.
 The [sample](../testdata/sample.png) came from Core commit
 `756c4ab242779c3d3c5a5a9400450fd63f6633d8`. The earlier measurement
 used Python 3.15.2 and img2pdf 0.6.3.
+
+## Automatic previews
+
+On supporting Core versions, send the optional multipart field
+`preview={"enabled":true,"sizes":[128,512,1280],"format":"webp"}`.
+The worker can also return PNG previews. Each preview uses the input PNG,
+with a 32-megapixel source limit for this optional step. Missing previews
+do not prevent PDF delivery. When disabled, the worker only uploads the PDF.
