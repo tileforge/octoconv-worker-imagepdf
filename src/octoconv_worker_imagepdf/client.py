@@ -24,6 +24,7 @@ from octoconv_worker_imagepdf.messages import (
     stopped_request,
 )
 from octoconv_worker_imagepdf.origin import OriginRejected, request, require_https
+from octoconv_worker_imagepdf.previews import preview_receipts
 from octoconv_worker_imagepdf.telemetry import Sampler
 
 CAPABILITY_ID = "octoconv.convert.imagepdf"
@@ -526,6 +527,12 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
             return None
         if put_status < 200 or put_status >= 300:
             return fail(core, ctx, token, assignment, run, flag, "engine_error", "output")
+        completion = complete_request(pdf)
+        receipts = preview_receipts(png, assignment, file_ctx, flag, parse_time(assignment["attempt_deadline"]).timestamp())
+        if receipts:
+            completion["extensions"] = {"previews": receipts}
+        if flag.outcome:
+            return None
         result = post_attempt(
             core,
             ctx,
@@ -534,7 +541,7 @@ def finish_assignment(core, ctx, token, assignment, run, lease_seconds, control=
             run,
             flag,
             "/worker/v1/attempts/" + attempt_id + "/complete",
-            complete_request(pdf),
+            completion,
         )
         if result is None:
             return None
