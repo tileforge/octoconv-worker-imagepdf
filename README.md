@@ -55,6 +55,14 @@ Send a multipart `POST /v1/jobs` with `file` set to the PNG, `operation=convert`
 and `target=pdf`. Use the same API key to poll the returned job ID.
 [Worker setup](docs/worker.md) covers older configurations and manual registration.
 
+### Optional resource metrics
+
+Set `OCTOCONV_WORKER_METRICS=1` inside a dedicated container with a private
+cgroup v2 namespace to report CPU usage, memory and process uptime to Core.
+100% CPU represents one logical CPU. Set `OCTOCONV_WORKER_VERSION` to an
+optional build identifier. Unsupported counters are omitted. By default
+the worker sends the original protocol v2 heartbeat.
+
 ## Verification
 
 From the repository root with [mise](https://mise.jdx.dev/), run
