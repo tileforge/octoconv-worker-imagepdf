@@ -1,7 +1,7 @@
 # 🐙 OctoConv ImagePDF Worker
 
-Wrap one PNG in a single-page PDF with img2pdf. Run the converter locally or use
-the Python client to test Worker Protocol v2.
+Turn one PNG into a single-page PDF with img2pdf. Run it locally with
+Python or enable the `imagepdf` profile in OctoConv Standalone.
 
 <p align="center">
   <picture>
@@ -11,11 +11,13 @@ the Python client to test Worker Protocol v2.
   </picture>
 </p>
 
-[Quick start](#quick-start) · [Worker setup](docs/worker.md) · [Manifest](schema/manifest-imagepdf.json) · [Sample PNG](testdata/sample.png)
+[Quick start](#quick-start) · [Use with OctoConv](#use-with-octoconv) · [Protocol](#protocol-status) ·
+[Worker setup](docs/worker.md) · [Manifest](schema/manifest-imagepdf.json) · [Sample PNG](testdata/sample.png)
 
 ## Quick start
 
-Use Python 3.11 or later. Run the example from this repository. It writes
+**Convert the [sample PNG](testdata/sample.png) locally** with Python 3.11 or later.
+Run the example from this repository. It writes
 `sample.pdf` next to the checkout's README and verifies the page count.
 No running Core or worker certificate is required.
 
@@ -34,6 +36,51 @@ print(pdf.resolve())
 PY
 ```
 
+## Use with OctoConv
+
+Core must support ImagePDF dispatch, approve `octoconv.convert.imagepdf`
+and allow new jobs. Standalone defaults to `IMAGEPDF_ADMISSION_ENABLED=true`.
+The `imagepdf` profile works independently of the libvips `image` profile.
+
+From the root of a fresh [OctoConv Standalone](https://github.com/tileforge/octoconv/blob/main/deploy/standalone/README.md) checkout, run
+
+```sh
+./octoconv install --profiles imagepdf
+```
+
+For an existing installation, add `imagepdf` to `COMPOSE_PROFILES` in
+`deploy/standalone/.env`. Keep the existing profiles and settings, then run
+`docker compose up -d --build` from `deploy/standalone`.
+
+**Convert the sample through Core.** Check that `GET /v1/formats` lists
+PNG to PDF under `operations.convert.image`. If the pair is missing, check
+the worker status and [admission settings](https://github.com/tileforge/octoconv/blob/main/docs/OPERATIONS.md#imagepdf-rollout)
+before submitting.
+
+From the ImagePDF repository root, use Bash, curl and a
+[client key](https://github.com/tileforge/octoconv/blob/main/deploy/standalone/README.md#client-access).
+
+```bash
+API=http://127.0.0.1:8090
+read -rs -p 'OctoConv API key ' OCTOCONV_API_KEY
+printf 'Authorization: ApiKey %s\n' "$OCTOCONV_API_KEY" |
+  curl -q --noproxy 127.0.0.1 -fsS "$API/v1/jobs" -H @- \
+  -F operation=convert -F target=pdf -F file=@testdata/sample.png
+```
+
+Enter the `job_id` from the response to [check the job](https://github.com/tileforge/octoconv/blob/main/docs/API.md).
+
+```bash
+read -r -p 'Job ID ' JOB_ID
+printf 'Authorization: ApiKey %s\n' "$OCTOCONV_API_KEY" |
+  curl -q --noproxy 127.0.0.1 -fsS "$API/v1/jobs/$JOB_ID" -H @-
+```
+
+Repeat the status request while the job is `queued` or `active`. If it
+fails, check `error_code`. When the status is `done`, open `download_url`
+to get a one-page PDF containing the sample image.
+Verify signed downloads with the [installation CA](https://github.com/tileforge/octoconv/blob/main/deploy/standalone/README.md#client-access). Send the API key only to Core.
+
 ## Protocol status
 
 | Property | Value |
@@ -43,17 +90,8 @@ PY
 | Wire format | [Worker Protocol v2](https://github.com/tileforge/octoconv/blob/main/docs/WORKER-PROTOCOL.md) |
 | Assignment parameters | Omit the field or send `{}` |
 
-## Use with OctoConv
-
-With a [Standalone](https://github.com/tileforge/octoconv/tree/main/deploy/standalone)
-version that includes the `imagepdf` profile, add `imagepdf` to
-`COMPOSE_PROFILES` in `deploy/standalone/.env`. Run `docker compose up -d --build`
-from that directory. The profile is independent of the libvips `image` worker.
-
-Check that `GET /v1/formats` lists PNG to PDF under `operations.convert.image`.
-Send a multipart `POST /v1/jobs` with `file` set to the PNG, `operation=convert`
-and `target=pdf`. Use the same API key to poll the returned job ID.
-[Worker setup](docs/worker.md) covers older configurations and manual registration.
+The job uses the image quota and attempt timeout. [Worker setup](docs/worker.md)
+covers older Core versions, remote enrollment and manual registration.
 
 ### Optional resource metrics
 
@@ -93,3 +131,7 @@ The [recorded 30-run sample](measurements/sample-png-30.json) measured
 a nearest-rank p99 of 0.010163 seconds. The local budget calculation
 rounds up twice the p99 and applies a 10-second minimum. It does not
 configure Core. Run the measurement on your host for a local result.
+
+## License
+
+This repository does not specify a project license.
